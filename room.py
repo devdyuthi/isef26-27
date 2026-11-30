@@ -37,7 +37,6 @@ _MOULD_KERNEL_2D = _gaussian_kernel_2d(radius=2)
 
 
 def apply_moulding_filter_differentiable(design_variable):
-    """Applies differentiable 2D spatial convolution with edge padding."""
     k_shape = _MOULD_KERNEL_2D.shape
     r_x, r_y = k_shape[0] // 2, k_shape[1] // 2
 
@@ -77,7 +76,6 @@ def solve_temperature_map_ghost_nodes(
     max_iter=20,
     tol=1e-3,
 ):
-    """2D Thermal solver calculating temperature profiles from external Joule heater power."""
     nx_grid, ny_grid = grid_shape
     N = nx_grid * ny_grid
 
@@ -91,7 +89,6 @@ def solve_temperature_map_ghost_nodes(
     num_cells_y = y1 - y0
     heater_area = (num_cells_x * dl) * (num_cells_y * dl)
     
-    # Calculate volumetric/surface heat source from physical heater wattage
     Q_surface = total_power_watts / heater_area if heater_area > 0 else 0.0
 
     Q = np.zeros(grid_shape)
@@ -148,7 +145,6 @@ def make_objective_function(delta_T_map, beta_proj=8.0):
         smoothed_design = apply_moulding_filter_differentiable(design_variable)
         binarized_design = projection_filter(smoothed_design, beta=beta_proj)
         
-        # Calculate local permittivity shifts based on thermo-optic coefficient (dn/dT)
         n_silicon_thermal = N0 + (DN_DT * delta_T_map)
         eps_silicon_thermal = n_silicon_thermal**2
         eps_r_map = EPS_BG + binarized_design * (eps_silicon_thermal - EPS_BG)
@@ -160,7 +156,6 @@ def make_objective_function(delta_T_map, beta_proj=8.0):
         else:
             Ez = output
 
-        # Scaled transmission power metric to amplify gradient updates
         output_power = npa.sum(npa.abs(Ez) ** 2)
         return -output_power
 
@@ -173,9 +168,8 @@ def run_inverse_design(iterations=20, P_joule=0.015):
     P_joule: Heater power in Watts (e.g., 0.015 = 15 mW).
     """
     design = np.full((nx, ny), 0.5)
-    heater_bounds = ((30, 70), (30, 70))  # Heater bounds over waveguide region
+    heater_bounds = ((30, 70), (30, 70))  
 
-    # 1. Compute steady-state temperature distribution from physical heater power
     temp_map = solve_temperature_map_ghost_nodes(
         total_power_watts=P_joule,
         heater_bounds=heater_bounds,
@@ -187,7 +181,6 @@ def run_inverse_design(iterations=20, P_joule=0.015):
 
     delta_T_map = temp_map - 293.15
 
-    # 2. Optimization hyperparameters boosted for active material evolution
     learning_rate = 2.5
     m_state = np.zeros_like(design)
     v_state = np.zeros_like(design)
@@ -201,7 +194,6 @@ def run_inverse_design(iterations=20, P_joule=0.015):
 
         grads = grad_fn(design)
 
-        # Adam momentum and learning update
         m_state = beta1 * m_state + (1 - beta1) * grads
         v_state = beta2 * v_state + (1 - beta2) * (grads**2)
         m_hat = m_state / (1 - beta1 ** (step + 1))
@@ -245,7 +237,6 @@ def plot_output_maps(chip_geometry, thermal_map):
 
 
 if __name__ == "__main__":
-    # Specify active heater power in Watts (e.g., 0.025 = 25 mW)
     heater_power_watts = 0.025
 
     final_chip_geometry, thermal_profile = run_inverse_design(
