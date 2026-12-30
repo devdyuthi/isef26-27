@@ -29,6 +29,8 @@ class SplitterOpticalModel:
         self.base_density = self.density_bg.copy()
         self.base_density[self.design_bounds] = 0.5
         self.eps_bg = self.epsilon_r(self.density_bg)
+        self.sim = ceviche.fdfd_ez(self.omega, self.dl, self.eps_bg, [self.pml_width] * 2)
+        self.source = self.model.ports[0].source_fdfd(self.omega, self.dl, self.eps_bg)
 
     def assemble_density(self, design_vars: npa.ndarray) -> npa.ndarray:
         rho_full = npa.array(self.base_density)
@@ -45,14 +47,9 @@ class SplitterOpticalModel:
 
     def simulate(self, rho_bar: npa.ndarray,
                  delta_T_map: Optional[npa.ndarray] = None) -> Tuple[npa.ndarray, Dict[str, Any]]:
-      
         eps_eff = self.epsilon_r(rho_bar, delta_T_map)
-
-
-        sim = ceviche.fdfd_ez(self.omega, self.dl, self.eps_bg, [self.pml_width] * 2)
-        sim.eps_r = eps_eff
-        source = self.model.ports[0].source_fdfd(self.omega, self.dl, self.eps_bg)
-        hx, hy, Ez = sim.solve(source)
+        self.sim.eps_r = eps_eff
+        hx, hy, Ez = self.sim.solve(self.source)
 
         P_in, P_reflect, P_through, P_cross, phase_mismatch = self._measure_ports(Ez, hx, hy)
         info = {
@@ -64,7 +61,7 @@ class SplitterOpticalModel:
             "eps": eps_eff,
         }
         return Ez, info
-
+    
     def _measure_ports(self, Ez, hx, hy):
         amps = [calculate_amplitudes(self.omega, self.dl, port, Ez, hy, hx, self.eps_bg)
                 for port in self.model.ports]

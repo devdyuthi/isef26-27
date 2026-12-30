@@ -13,26 +13,27 @@ from room import Room
 
 ITERATIONS = 60
 LEARNING_RATE = 0.05
-BETA_MAX = 32.0                
+BETA_MAX = 32.0
 
-HOTSPOT_POWER_W = 0.5e-3        
+HOTSPOT_POWER_W = 0.5e-3
 HOTSPOT_SIGMA = 200e-9
-CARRIER_VOLTAGE = 4.2          
-HEATER_MAX_POWER_W = 1e-3       
-THERMAL_MARGIN_CELLS = 0       
+CARRIER_VOLTAGE = 4.2
+HEATER_MAX_POWER_W = 1e-3
+THERMAL_MARGIN_CELLS = 0
 
+# set higher weights to peak & power to test for thermo-optimization as well!
 WEIGHTS = dict(
-    w_tx=1.0,          
-    w_bal=1.0,          
-    w_phase=1.0,        
-    phase_tol=0.02,      
-    w_peak=0.01,        
-    dT_ref=10.0,         
-    w_power=0.01,       
+    w_tx=1.0,
+    w_bal=1.0,
+    w_phase=1.0,
+    phase_tol=0.02,
+    w_peak=0.2,          
+    dT_ref=10.0,
+    w_power=0.05,       
 )
 OUT_DIR = Path(__file__).resolve().parent / "images"
-UM = "\u00b5m"        
-
+ROOT_DIR = Path(__file__).resolve().parent
+UM = "\u00b5m"
 
 
 def wrap(a):
@@ -55,7 +56,7 @@ def loss_fn(room, design, h, beta, Q_fixed, w, thermal):
     Q_heater = room.heater_q(h, HEATER_MAX_POWER_W)
     dT, _, hot = forward(room, density, Q_fixed, Q_heater)
     _, cold = room.optics.simulate(density, None)
-    phase_err = wrap(hot["phase_mismatch"] - cold["phase_mismatch"]) 
+    phase_err = wrap(hot["phase_mismatch"] - cold["phase_mismatch"])
     return (w["w_tx"] * (1 - hot["P_through"] - hot["P_cross"])
             + w["w_bal"] * (hot["P_through"] - hot["P_cross"]) ** 2
             + w["w_phase"] * (phase_err / w["phase_tol"]) ** 2
@@ -69,10 +70,9 @@ def _val(x):
     return x
 
 
-
 def optimise(room, Q_hotspot, thermal, label):
     print(f"\n=== Optimising: {label} ===")
-    design = np.full(room.design_shape, 0.5)       
+    design = np.full(room.design_shape, 0.5)
     h = np.zeros(room.shape)
     state = {k: [np.zeros_like(design), np.zeros_like(h)] for k in ("m", "v")}
     b1, b2, eps = 0.9, 0.999, 1e-8
@@ -82,7 +82,7 @@ def optimise(room, Q_hotspot, thermal, label):
     for step in range(ITERATIONS):
         beta = 1.0 + (BETA_MAX - 1.0) * step / max(1, ITERATIONS - 1)
 
-        if thermal:  
+        if thermal:
             dens_now = _val(room.design_to_density(design, beta))
             Q_fixed = Q_hotspot + room.carrier_heat(dens_now, CARRIER_VOLTAGE)
         else:
@@ -110,7 +110,6 @@ def optimise(room, Q_hotspot, thermal, label):
 
     density = np.asarray(_val(room.design_to_density(design, BETA_MAX)))
     return dict(label=label, design=design, h=h, density=density, history=history)
-
 
 
 def evaluate(room, run, Q_hotspot, use_heater):
@@ -164,7 +163,6 @@ def print_table(results):
         print(f"  {title:26s}" + "".join(f"{c:>19s}" for c in cells))
 
 
-
 def plot(room, results, runs):
     OUT_DIR.mkdir(exist_ok=True)
     n = max([int(p.stem.rsplit("_", 1)[1]) for p in OUT_DIR.glob("main_trial_*.png")
@@ -206,7 +204,6 @@ def plot(room, results, runs):
     path = OUT_DIR / f"main_trial_{n}.png"
     fig.savefig(path, dpi=150)
 
-
     fig2, ax2 = plt.subplots(1, 4, figsize=(16, 4))
     metrics = [("peak_T", "Peak temperature (K)"), ("insertion_loss_db", "Insertion loss (dB)"),
                ("split_error_pct", "Split ratio error (%)"),
@@ -221,7 +218,6 @@ def plot(room, results, runs):
     fig2.savefig(path2, dpi=150)
     print(f"\nSaved {path.name} and {path2.name} in {OUT_DIR}")
     return n
-
 
 
 def main():
@@ -248,10 +244,19 @@ def main():
 
     print_table(results)
     n = plot(room, results, runs)
+
+    # Save archived bundle
     np.savez(OUT_DIR / f"main_trial_{n}_results.npz",
              **{f"{k}_{v}_density": results[k][v]["density"] for k in results
                 for v in ("optimised", "fabricated")},
              thermal_heater_h=runs["Thermal-aware"]["h"])
+
+    # Save the 3 .npy arrays directly for evaluate.py
+    np.save(ROOT_DIR / "rho_baseline.npy", results["Baseline"]["fabricated"]["density"])
+    np.save(ROOT_DIR / "rho_manufacturable.npy", results["Thermal-aware"]["fabricated"]["density"])
+    np.save(ROOT_DIR / "rho_unconstrained.npy", results["Thermal-aware"]["optimised"]["density"])
+    print("Saved rho_baseline.npy, rho_manufacturable.npy, and rho_unconstrained.npy")
+
     print(f"Total runtime {time.time() - t_start:.0f} s")
     plt.show()
 
